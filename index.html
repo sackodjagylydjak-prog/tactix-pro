@@ -1,0 +1,114 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TACTIX PRO</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#0b5d46">
+<style>
+html[data-m=dark]{--bg:#0d1a16;--c:#152821;--t:#e8f1ed;--m:#9ab0a7;--a:#3fc492;--b:#f2b441;--l:#28433a;color-scheme:dark}html[data-m=light]{--bg:#eef3f1;--c:#fff;--t:#10231d;--m:#5b6d66;--a:#0b5d46;--l:#d5dfdb;color-scheme:light}
+:root{--bg:#eef3f1;--c:#fff;--t:#10231d;--m:#5b6d66;--a:#0b5d46;--b:#d98b0b;--l:#d5dfdb;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1a16;--c:#152821;--t:#e8f1ed;--m:#9ab0a7;--a:#3fc492;--b:#f2b441;--l:#28433a}}
+body{margin:0;background:var(--bg);color:var(--t);font:15px/1.45 system-ui,sans-serif}
+header,main{max-width:680px;margin:auto;padding:12px}h1{margin:0;color:var(--a)}h2{font-size:17px;margin:4px 0 8px}
+nav{display:flex;gap:6px}button,input,select{font:inherit;padding:10px;border:1px solid var(--l);border-radius:8px;background:var(--c);color:var(--t)}
+nav button{flex:1;min-width:0;padding:10px 0;font-size:13px}td,th{overflow-wrap:anywhere;font-size:13px}button.on{border-color:var(--a);color:var(--a);font-weight:700}input,select{width:100%;box-sizing:border-box;margin:4px 0}
+section{background:var(--c);border:1px solid var(--l);border-radius:12px;padding:12px;margin:10px 0;overflow-x:auto}
+.match{display:block;width:100%;text-align:left;margin:6px 0}small{color:var(--m)}table{width:100%;border-collapse:collapse}td,th{padding:4px;border-bottom:1px solid var(--l);text-align:center}td:first-child{text-align:left}
+.bar{display:flex;height:26px;border-radius:6px;overflow:hidden;color:#10231d;font-size:12px;font-weight:700;text-align:center;line-height:26px}
+</style></head><body>
+<header><h1>TACTIX PRO</h1><button id="th2">Mode clair / sombre</button><br><small>Analyse statistique, sans paris ni promesse de résultat</small>
+<nav><button id="nj" class="on">Matchs</button><button id="nr">Équipes</button><button id="nc">Classements</button><button id="nh">Historique</button></nav></header><main id="main"></main>
+<script>
+/*CORE*/
+const num=s=>s==null?NaN:Number(typeof s==='object'?(s.value??s.displayValue):s);
+function parse(e){const c=e.competitions?.[0];if(!c)return null;const h=c.competitors.find(x=>x.homeAway==='home'),a=c.competitors.find(x=>x.homeAway==='away');if(!h||!a)return null;
+const st=(c.status||e.status)?.type||{};return{id:e.id,date:e.date,h:{id:String(h.team.id),n:h.team.displayName},a:{id:String(a.team.id),n:a.team.displayName},hg:num(h.score),ag:num(a.score),done:!!st.completed,state:st.state,status:st.shortDetail||'',pens:/PEN|AET/i.test(st.name+' '+st.shortDetail)}}
+const view=(m,id)=>{const home=m.h.id===id;return{...m,home,gf:home?m.hg:m.ag,ga:home?m.ag:m.hg,opp:home?m.a.n:m.h.n,oid:home?m.a.id:m.h.id}};
+const avg=(l,f)=>l.length?l.reduce((s,x)=>s+f(x),0)/l.length:0;
+function summary(l){return{n:l.length,w:l.filter(x=>x.gf>x.ga).length,d:l.filter(x=>x.gf===x.ga).length,l:l.filter(x=>x.gf<x.ga).length,gf:avg(l,x=>x.gf),ga:avg(l,x=>x.ga),cs:avg(l,x=>+(x.ga===0)),fts:avg(l,x=>+(x.gf===0)),btts:avg(l,x=>+(x.gf>0&&x.ga>0)),o25:avg(l,x=>+(x.gf+x.ga>2))}}
+// moyenne rapprochée d'une valeur de référence (4 matchs fictifs) pour limiter les excès des petits échantillons
+const shrink=(l,f,mu)=>(l.reduce((s,x)=>s+f(x),0)+4*mu)/(l.length+4);
+function lambdas(H,A){const hh=H.filter(x=>x.home),aa=A.filter(x=>!x.home),h=hh.length>=3?hh:H,a=aa.length>=3?aa:A,MH=1.45,MA=1.15;
+return[shrink(h,x=>x.gf,MH)*shrink(a,x=>x.ga,MH)/MH,shrink(a,x=>x.gf,MA)*shrink(h,x=>x.ga,MA)/MA]}
+function poisson(lh,la){const p=l=>{const r=[Math.exp(-l)];for(let k=1;k<=10;k++)r[k]=r[k-1]*l/k;return r},H=p(lh),A=p(la);let t=0,o={w:0,d:0,l:0,o15:0,o25:0,o35:0,btts:0},s=[];
+H.forEach((x,i)=>A.forEach((y,j)=>{const q=x*y;t+=q;o[i>j?'w':i<j?'l':'d']+=q;if(i+j>1)o.o15+=q;if(i+j>2)o.o25+=q;if(i+j>3)o.o35+=q;if(i&&j)o.btts+=q;s.push([i+'-'+j,q])}));
+for(const k in o)o[k]/=t;o.scores=s.sort((a,b)=>b[1]-a[1]).slice(0,3).map(x=>[x[0],x[1]/t]);return o}
+function elo(ms){const r={},n={};for(const m of [...ms].sort((a,b)=>a.date.localeCompare(b.date))){const h=m.h.id,a=m.a.id;r[h]??=1500;r[a]??=1500;const e=1/(1+10**((r[a]-r[h]-60)/400)),s=m.hg>m.ag?1:m.hg<m.ag?0:.5,d=20*(s-e);r[h]+=d;r[a]-=d;n[h]=(n[h]||0)+1;n[a]=(n[a]||0)+1}return{r,n}}
+// intervalle 80 % : on retire au hasard (avec remise) les matchs de chaque équipe, 500 fois
+function intervals(h,a){let z=7;const rnd=n=>(z=(z*48271)%2147483647)%n,pick=l=>l.map(()=>l[rnd(l.length)]),r={w:[],d:[],l:[],o25:[],btts:[]};
+for(let i=0;i<500;i++){const q=poisson(...lambdas(pick(h),pick(a)));for(const k in r)r[k].push(q[k])}for(const k in r){r[k].sort((x,y)=>x-y);r[k]=[r[k][50],r[k][449]]}return r}
+// test sur le passé : chaque match est estimé avec les seuls matchs antérieurs. Score de Brier : plus bas = meilleur
+function backtest(ms){const hist={},c={w:0,d:0,l:0};let n=0,model=0,base=0,N=0;for(const m of [...ms].sort((a,b)=>a.date.localeCompare(b.date))){const H=hist[m.h.id]??=[],A=hist[m.a.id]??=[],k=m.hg>m.ag?'w':m.hg<m.ag?'l':'d';
+if(H.length>=5&&A.length>=5&&N>=20){const q=poisson(...lambdas(H.slice(-10).reverse(),A.slice(-10).reverse()));for(const o of['w','d','l']){model+=(q[o]-(o===k))**2;base+=(c[o]/N-(o===k))**2}n++}
+c[k]++;N++;H.push(view(m,m.h.id));A.push(view(m,m.a.id))}return{n,model:model/n,base:base/n}}
+/*END*/
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),pc=x=>Math.round(x*100)+' %';
+const API='https://site.api.espn.com/apis/site/v2/sports/soccer/';
+const LG={all:'Toutes les compétitions','fra.1':'Ligue 1','eng.1':'Premier League','esp.1':'Liga','ita.1':'Serie A','ger.1':'Bundesliga','por.1':'Portugal','ned.1':'Pays-Bas','uefa.europa':'Ligue Europa','tur.1':'Turquie','bel.1':'Belgique','sco.1':'Écosse','mex.1':'Mexique','chn.1':'Chine','rsa.1':'Afrique du Sud','nga.1':'Nigeria','fifa.world':'Coupe du monde','caf.nations':'Coupe d’Afrique des nations','uefa.champions':'Ligue des champions','caf.champions':'Ligue des champions CAF','sen.1':'Sénégal','mar.1':'Maroc','usa.1':'MLS','bra.1':'Brésil','arg.1':'Argentine','ksa.1':'Arabie saoudite','jpn.1':'Japon'};
+const opts=all=>Object.entries(LG).filter(x=>all||x[0]!=='all').map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+async function get(u){const f=x=>fetch(x,{signal:AbortSignal.timeout(15000)});let r=await f(u).catch(()=>null);if(!r?.ok&&u.includes('//site.api.'))r=await f(u.replace('//site.api.','//site.web.api.'));if(!r)throw Error('Pas de connexion à la source');if(!r.ok)throw Error('Source indisponible (HTTP '+r.status+')');return r.json()}
+const soft=u=>get(u).catch(()=>null);
+const etat=m=>m.state==='post'?(m.done?'Terminé':'Non joué'):m.state==='in'?'En direct '+((m.status.match(/\d+'(\+\d+')?/)||[''])[0]):'';
+const list=j=>(j?.events||[]).map(parse).filter(Boolean);
+const ymd=d=>d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+let run=0;
+function tab(id){run++;['nj','nr','nc','nh'].forEach(x=>$('#'+x).className=x===id?'on':'')}
+function rows(ms,lg){const el=$('#list');el.innerHTML=ms.length?'':'<p>Aucun match trouvé.</p>';ms.forEach(m=>{const b=document.createElement('button');b.className='match';b.innerHTML=`${esc(m.h.n)} – ${esc(m.a.n)}<br><small>${new Date(m.date).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'})} ${m.state!=='pre'?' | '+m.hg+'-'+m.ag+' '+etat(m):''}</small>`;b.onclick=()=>analyse(m,lg);el.append(b)})}
+function home(){tab('nj');$('#main').innerHTML=`<input type="date" id="day"><input id="qc" placeholder="Rechercher une compétition"><select id="lg">${opts(1)}</select><small id="maj"></small><input id="q" placeholder="Rechercher une équipe dans ces matchs"><div id="list"></div>`;
+const n=new Date();$('#day').value=new Date(n-n.getTimezoneOffset()*6e4).toISOString().slice(0,10);let ms=[];
+const show=()=>rows(ms.filter(m=>(m.h.n+' '+m.a.n).toLowerCase().includes($('#q').value.toLowerCase())),$('#lg').value);
+let k=0;const load=async()=>{const me=++k,v=run;if(!ms.length)$('#list').textContent='Chargement…';try{const j=await get(API+$('#lg').value+'/scoreboard?limit=500&dates='+$('#day').value.replaceAll('-',''));if(me!==k||v!==run)return;ms=list(j);$('#maj').textContent='ESPN, reçu à '+new Date().toLocaleTimeString('fr-FR')+'. Actualisation toutes les 60 s pendant les matchs en direct.';show()}catch(e){if(me===k&&v===run)$('#list').textContent=e.message+'. Vérifiez la connexion.'}};
+$('#day').onchange=$('#lg').onchange=()=>{ms=[];load()};$('#q').oninput=show;$('#qc').oninput=()=>{const q=$('#qc').value.toLowerCase(),f=Object.entries(LG).find(x=>q.length>2&&x[1].toLowerCase().includes(q));if(f&&$('#lg').value!==f[0]){$('#lg').value=f[0];load()}};load();
+const v=run,t=setInterval(()=>{if(v!==run)return clearInterval(t);if(!document.hidden&&ms.some(m=>m.state==='in'))load()},60000)}
+function teams(){tab('nr');$('#main').innerHTML=`<select id="lg"><option value="">Choisir un championnat</option>${opts()}</select><input id="th" list="dl" placeholder="Équipe à domicile"><input id="ta" list="dl" placeholder="Équipe à l'extérieur"><datalist id="dl"></datalist><button id="go">Comparer</button><p id="msg"></p>`;let T=[];
+$('#lg').onchange=async()=>{const v=run;$('#msg').textContent='Chargement…';const j=await soft(API+$('#lg').value+'/teams?limit=200');if(v!==run)return;T=(j?.sports?.[0]?.leagues?.[0]?.teams||[]).map(x=>({id:String(x.team.id),n:x.team.displayName}));$('#dl').innerHTML=T.map(t=>`<option value="${esc(t.n)}">`).join('');$('#msg').textContent=T.length?T.length+' équipes':'Liste non disponible pour ce championnat.'};
+$('#go').onclick=()=>{const f=i=>T.find(t=>t.n.toLowerCase()===$(i).value.trim().toLowerCase()),h=f('#th'),a=f('#ta');if(!h||!a||h===a){$('#msg').textContent='Choisissez deux équipes différentes dans la liste.';return}analyse({h,a,date:new Date().toISOString()},$('#lg').value)}}
+function ranks(){tab('nc');$('#main').innerHTML=`<select id="cl"><option value="">Choisir un championnat</option>${opts()}</select><div id="tb"></div>`;
+$('#cl').onchange=async()=>{const v=run,lg=$('#cl').value;$('#tb').textContent='Chargement…';const j=await soft('https://site.web.api.espn.com/apis/v2/sports/soccer/'+lg+'/standings');if(v!==run||lg!==$('#cl').value)return;
+const g=(j?.children||[]).map(c=>{const r=(c.standings?.entries||[]).map(e=>{const n=k=>e.stats?.find(s=>s.name===k)?.displayValue??'?';return{o:+n('rank')||999,l:[esc(e.team.displayName),n('rank'),n('gamesPlayed'),n('pointDifferential'),n('points')]}}).sort((a,b)=>a.o-b.o).map(x=>x.l);return r.length?card(esc(c.name),table(['Équipe','Rang','J','Diff.','Pts'],r)):''}).join('');
+$('#tb').innerHTML=g?g+'<small>ESPN, reçu le '+new Date().toLocaleString('fr-FR')+'</small>':'<p>Classement non disponible.</p>'}}
+async function history(id,before){const y=new Date(before).getFullYear(),base=API+'all/teams/'+id+'/schedule';
+const js=await Promise.all(['','?season='+y,'?season='+(y-1),'?season='+(y-2)].map(q=>soft(base+q)));if(js.every(j=>!j))throw Error('Historique inaccessible');
+const m=new Map();js.forEach(j=>list(j).forEach(x=>{if(x.done&&x.date<before&&!isNaN(x.hg+x.ag))m.set(x.id,x)}));return[...m.values()].sort((a,b)=>b.date.localeCompare(a.date)).map(x=>view(x,id))}
+const table=(head,r)=>`<table><tr>${head.map(x=>'<th>'+x+'</th>').join('')}</tr>${r.map(l=>'<tr>'+l.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</table>`;
+const games=l=>table(['Match','Lieu','Score'],l.map(x=>[`<small>${new Date(x.date).toLocaleDateString('fr-FR')}</small> ${esc(x.opp)}`,x.home?'Dom.':'Ext.',x.gf+'-'+x.ga+(x.pens?'*':'')]));
+const card=(t,h)=>`<section><h2>${t}</h2>${h}</section>`;
+async function analyse(m,lg){const v=++run,M=$('#main');M.innerHTML='<p>Analyse en cours…</p>';scrollTo(0,0);
+try{const before=m.state&&m.state!=='pre'?m.date:new Date().toISOString();
+let sum=null;if(m.id){sum=await soft(API+(lg||'all')+'/summary?event='+m.id);if(lg==='all')lg=sum?.header?.league?.slug||'all'}
+const[H,A]=await Promise.all([history(m.h.id,before),history(m.a.id,before)]);
+let st=null,lm=[];if(lg&&lg!=='all'){const from=new Date(before);from.setFullYear(from.getFullYear()-1);
+[st,lm]=await Promise.all([soft('https://site.web.api.espn.com/apis/v2/sports/soccer/'+lg+'/standings'),soft(API+lg+'/scoreboard?limit=1000&dates='+ymd(from)+'-'+ymd(new Date(before)))]);lm=list(lm).filter(x=>x.done&&x.date<before&&!isNaN(x.hg+x.ag))}
+if(v!==run)return;
+const h=H.slice(0,10),a=A.slice(0,10),S=summary(h),T=summary(a),hn=esc(m.h.n),an=esc(m.a.n);
+const old=l=>!l.length||(new Date(before)-new Date(l[0].date))/864e5>120;
+const ok=h.length>=5&&a.length>=5&&!old(h)&&!old(a);
+let out=`<h2>${hn} – ${an}</h2>`+(m.state&&m.state!=='pre'?'<small>Match commencé ou terminé : analyse rétrospective avec les seuls matchs antérieurs.</small>':'');
+let P=null;
+if(ok){const[lh,la]=lambdas(h,a);P=poisson(lh,la);const I=intervals(h,a),iv=k=>pc(I[k][0])+' à '+pc(I[k][1]);
+out+=card('Estimation mathématique (Poisson, 90 min)',`<div class="bar"><div style="width:${P.w*100}%;background:#5fd3a4">${pc(P.w)}</div><div style="width:${P.d*100}%;background:#cfd8d5">${pc(P.d)}</div><div style="width:${P.l*100}%;background:#f2b441">${pc(P.l)}</div></div><small>${hn} | nul | ${an}</small>`+
+table(['Buts','Plus de','Moins de'],[1.5,2.5,3.5].map(x=>{const k='o'+x*10;return[x,pc(P[k]),pc(1-P[k])]}))+`<p>Les deux équipes marquent : ${pc(P.btts)}<br>Scores les plus probables : ${P.scores.map(s=>s[0]+' ('+pc(s[1])+')').join(', ')}</p>`)+
+card('Marge d’incertitude (intervalle à 80 %)',table(['Issue','Fourchette'],[['Victoire '+hn,iv('w')],['Match nul',iv('d')],['Victoire '+an,iv('l')],['Plus de 2,5 buts',iv('o25')],['Les deux marquent',iv('btts')]])+'<small>Elle reflète seulement la variabilité des matchs récents. L’incertitude réelle est plus grande.</small>')+
+card('Pourquoi ce résultat',`<p>Buts attendus : <b>${lh.toFixed(2)}</b> pour ${hn}, <b>${la.toFixed(2)}</b> pour ${an}. Ils croisent l'attaque de chaque équipe avec la défense adverse, à domicile ou à l'extérieur si au moins 3 matchs existent, avec correction vers une moyenne de référence fixe (1,45 et 1,15 but).</p><p>Limites : force des adversaires, compositions, blessures et enjeu non pris en compte. Fiabilité ${Math.min(h.length,a.length)<8?'faible':'modérée'} ; voir le test sur le passé plus bas.</p>`)}
+else out+=card('Données insuffisantes','<p>Il faut au moins 5 matchs terminés par équipe, dont un de moins de 120 jours. Aucune probabilité n’est calculée.</p>');
+const tr=[];[[hn,S],[an,T]].forEach(([n,s])=>{if(s.n<5)return;if(s.w/s.n>=.6)tr.push(n+' gagne au moins 60 % de ses matchs récents.');if(s.l/s.n>=.5)tr.push(n+' perd au moins un match sur deux.');if(s.btts>=.7)tr.push('Les deux camps marquent souvent dans les matchs de '+n+'.');if(s.cs>=.4)tr.push(n+' garde souvent sa cage inviolée.');if(s.fts>=.4)tr.push(n+' reste souvent sans marquer.')});
+if(S.n>=5&&T.n>=5)tr.unshift((S.gf>T.gf?hn:an)+' a la meilleure moyenne de buts marqués, '+(S.ga<T.ga?hn:an)+' la meilleure défense (égalité : second nom).');
+const f=l=>l.slice(0,5).map(x=>x.gf>x.ga?'V':x.gf<x.ga?'D':'N').join(' ')||'aucune';
+const cmp=(x,y)=>[['Matchs',x.n,y.n],['V / N / D',x.w+'/'+x.d+'/'+x.l,y.w+'/'+y.d+'/'+y.l],['Buts marqués / match',x.gf.toFixed(2),y.gf.toFixed(2)],['Buts encaissés / match',x.ga.toFixed(2),y.ga.toFixed(2)],['Sans encaisser',pc(x.cs),pc(y.cs)],['Sans marquer',pc(x.fts),pc(y.fts)],['Les deux marquent',pc(x.btts),pc(y.btts)],['Plus de 2,5 buts',pc(x.o25),pc(y.o25)]].filter(r=>x.n&&y.n||r[0]==='Matchs');
+out+='<h2>Faits issus de la source</h2>';out+=card('Forme et tendances',`<p>${hn} : ${f(h)}<br>${an} : ${f(a)}<br><small>Du plus récent au plus ancien</small></p>`+tr.map(t=>'<p>'+t+'</p>').join('')+table(['Indicateur',hn,an],cmp(S,T)));
+out+=card('Domicile et extérieur',table(['Indicateur',hn+' (dom.)',an+' (ext.)'],cmp(summary(H.filter(x=>x.home).slice(0,10)),summary(A.filter(x=>!x.home).slice(0,10)))));
+const d=H.filter(x=>x.oid===m.a.id).slice(0,10);out+=card('Confrontations directes, vues par '+hn,d.length?games(d):'<p>Aucune dans les saisons fournies par la source.</p>');
+const B=backtest(lm);out+=card('Test du modèle sur le passé',B.n>=30?`<p>${B.n} matchs de ce championnat. Erreur de Brier : modèle ${B.model.toFixed(3)}, repère simple (fréquences passées) ${B.base.toFixed(3)}. ${B.model<B.base?'Le modèle fait mieux que le repère sur cet échantillon.':'Le modèle ne fait pas mieux que le repère : prudence.'}</p>`:'<p>Pas assez de matchs pour évaluer le modèle.</p>');
+const e=elo(lm),rh=e.r[m.h.id],ra=e.r[m.a.id];out+=card('Elo (12 derniers mois du championnat)',e.n[m.h.id]>=8&&e.n[m.a.id]>=8?`<p>${hn} ${Math.round(rh)}, ${an} ${Math.round(ra)}. Score attendu à domicile (victoire = 1, nul = 0,5) : ${pc(1/(1+10**((ra-rh-60)/400)))}.</p>`:'<p>Non disponible : moins de 8 matchs de championnat par équipe dans les données reçues.</p>');
+const ent=(st?.children||[st]).flatMap(c=>c?.standings?.entries||[]);const rk=[m.h,m.a].map(t=>{const x=ent.find(e=>String(e.team.id)===t.id),g=n=>x?.stats?.find(s=>s.name===n)?.displayValue??'?';return x?[esc(t.n),g('rank'),g('points'),g('gamesPlayed')]:null}).filter(Boolean);
+out+=card('Classement actuel',rk.length?table(['Équipe','Rang','Pts','J'],rk):'<p>Non disponible.</p>');
+const inj=(sum?.injuries||[]).flatMap(t=>(t.injuries||[]).map(i=>esc(t.team?.displayName)+' : '+esc(i.athlete?.displayName)+' ('+esc(({Out:'forfait',Doubtful:'incertain',Questionable:'incertain',Suspension:'suspendu'})[i.status]||'statut source : '+i.status)+')'));
+out+=card('Absences, blessures, suspensions',inj.length?'<p>'+inj.join('<br>')+'</p>':'<p>Information non fournie par la source. Cela ne signifie pas qu’il n’y a aucun absent : consultez les annonces des clubs.</p>');
+out+=card(hn+' : derniers matchs',games(h))+card(an+' : derniers matchs',games(a));
+const now=new Date().toLocaleString('fr-FR');out+=card('Sources',`<p>ESPN (interface publique non officielle), données reçues le ${now}. L'heure de mise à jour côté ESPN n'est pas communiquée. * : prolongation ou tirs au but, le score peut dépasser les 90 minutes.</p>`);
+M.innerHTML=out;
+try{const old=JSON.parse(localStorage.getItem('hist')||'[]');old.unshift({t:now,n:m.h.n+' – '+m.a.n,r:P?pc(P.w)+' / '+pc(P.d)+' / '+pc(P.l):'données insuffisantes',html:out});localStorage.setItem('hist',JSON.stringify(old.slice(0,20)))}catch{}
+}catch(e){if(v===run)M.innerHTML='<p>'+esc(e.message)+'. Rien n’a été inventé : réessayez plus tard.</p>'}}
+function hist(){tab('nh');let l=[];try{l=JSON.parse(localStorage.getItem('hist')||'[]')}catch{}const M=$('#main');M.innerHTML=l.length?'':'<p>Aucune analyse. Choisissez un match pour commencer.</p>';
+l.forEach(x=>{const b=document.createElement('button');b.className='match';b.innerHTML=esc(x.n)+'<br><small>'+esc(x.t)+' | '+x.r+'</small>';b.onclick=()=>M.innerHTML=x.html;M.append(b)})}
+const theme=m=>{if(m)document.documentElement.dataset.m=m};try{theme(localStorage.getItem('mode'))}catch{}
+$('#th2').onclick=()=>{const d=document.documentElement,c=d.dataset.m||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'),n=c==='dark'?'light':'dark';theme(n);try{localStorage.setItem('mode',n)}catch{}};
+$('#nc').onclick=ranks;$('#nj').onclick=home;$('#nr').onclick=teams;$('#nh').onclick=hist;home();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
